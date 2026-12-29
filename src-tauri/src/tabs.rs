@@ -349,6 +349,7 @@ fn spawn_webview(app: &AppHandle, label: &str, url: &str, src: Arc<Mutex<String>
         Err(_) => return,
     };
     let app_h = app.clone();
+    let app_nav = app.clone();
     let label_s = label.to_string();
     let src_nav = src.clone();
 
@@ -357,7 +358,7 @@ fn spawn_webview(app: &AppHandle, label: &str, url: &str, src: Arc<Mutex<String>
         .zoom_hotkeys_enabled(true)
         .on_navigation(move |u| {
             *src_nav.lock().unwrap() = u.host_str().unwrap_or_default().to_string();
-            let _ = app_h.emit(
+            let _ = app_nav.emit(
                 "tab:url",
                 serde_json::json!({"label": label_s, "url": u.to_string()}),
             );
