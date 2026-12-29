@@ -1,7 +1,7 @@
 use serde::Serialize;
 use std::sync::{Arc, Mutex};
 use tauri::webview::NewWindowResponse;
-use tauri::{AppHandle, Emitter, LogicalPosition, Manager, WebviewBuilder, WebviewUrl};
+use tauri::{AppHandle, Emitter, Manager, WebviewBuilder, WebviewUrl};
 
 /// Высота интерфейса браузера (табы + тулбар) в логических пикселях
 pub const CHROME_H: f64 = 88.0;
@@ -108,7 +108,8 @@ pub fn resolve_url_input(app: &AppHandle, input: &str) -> String {
     }
     let engine = {
         let state = app.state::<crate::AppState>();
-        state.store.lock().unwrap().settings.search.clone()
+        let s = state.store.lock().unwrap();
+        s.settings.search.clone()
     };
     let q = urlencoding::encode(s);
     match engine.as_str() {
@@ -229,7 +230,7 @@ pub fn tab_activate(app: &AppHandle, label: &str) {
         }
     }
     if let Some(wv) = app.get_webview(label) {
-        if let Some(win) = app.get_webview_window("main") {
+        if let Some(win) = app.get_window("main") {
             set_page_bounds(&win, &wv);
         }
         let _ = wv.show();
@@ -314,7 +315,7 @@ pub fn layout_window(app: &AppHandle) {
             .find(|x| x.id == t.active && x.web)
             .map(|x| x.label.clone())
     };
-    if let (Some(label), Some(win)) = (active_label, app.get_webview_window("main")) {
+    if let (Some(label), Some(win)) = (active_label, app.get_window("main")) {
         if let Some(wv) = app.get_webview(&label) {
             set_page_bounds(&win, &wv);
         }
@@ -322,7 +323,7 @@ pub fn layout_window(app: &AppHandle) {
 }
 
 fn set_page_bounds(
-    win: &tauri::WebviewWindow,
+    win: &tauri::Window,
     wv: &tauri::Webview,
 ) {
     let sf = win.scale_factor().unwrap_or(1.0);
@@ -332,7 +333,7 @@ fn set_page_bounds(
     if h_px <= 0 {
         return;
     }
-    let rect = tauri::runtime::dpi::Rect {
+    let rect = tauri::Rect {
         position: tauri::PhysicalPosition::new(0, chrome_px).into(),
         size: tauri::PhysicalSize::new(ph.width, h_px as u32).into(),
     };
@@ -340,7 +341,7 @@ fn set_page_bounds(
 }
 
 fn spawn_webview(app: &AppHandle, label: &str, url: &str, src: Arc<Mutex<String>>) {
-    let win = match app.get_webview_window("main") {
+    let win = match app.get_window("main") {
         Some(w) => w,
         None => return,
     };
@@ -365,7 +366,7 @@ fn spawn_webview(app: &AppHandle, label: &str, url: &str, src: Arc<Mutex<String>
             true
         })
         .on_page_load(|wv, payload| {
-            let finished = payload.event() == tauri::webview::PageLoadEvent::Finished;
+            let finished = matches!(payload.event(), tauri::webview::PageLoadEvent::Finished);
             let _ = wv.app_handle().emit(
                 "tab:loading",
                 serde_json::json!({"label": wv.label(), "loading": !finished}),
@@ -397,9 +398,10 @@ fn spawn_webview(app: &AppHandle, label: &str, url: &str, src: Arc<Mutex<String>
         })
         .on_new_window(move |u, _f| {
             let a = app_h.clone();
+            let aa = a.clone();
             let uu = u.to_string();
             let _ = a.run_on_main_thread(move || {
-                tab_web_new(&a, &uu);
+                tab_web_new(&aa, &uu);
             });
             NewWindowResponse::Deny
         })
