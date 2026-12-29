@@ -135,6 +135,7 @@ svg { display: block; }
 .tab .close:hover { background: var(--surface2); opacity: 1; }
 .tab .fav.spin img { animation: spin 1s linear infinite; }
 @keyframes spin { to { transform: rotate(360deg); } }
+.isobadge { color: var(--accent); display: grid; place-items: center; width: 13px; height: 13px; flex: 0 0 13px; }
 
 .icon-btn {
   width: 28px; height: 28px;

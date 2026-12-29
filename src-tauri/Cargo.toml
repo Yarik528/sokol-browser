@@ -1,6 +1,6 @@
 [package]
 name = "sokol"
-version = "0.1.0"
+version = "0.2.0"
 description = "Sokol — быстрый браузер с блокировкой рекламы на Rust"
 authors = ["Yarik528"]
 edition = "2021"

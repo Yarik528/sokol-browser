@@ -6,6 +6,8 @@ pub struct Settings {
     pub language: String,
     pub theme: String,
     pub adblock: bool,
+    #[serde(default)]
+    pub isolation: bool,
     pub search: String,
     pub custom_filter_urls: Vec<String>,
 }
@@ -16,6 +18,7 @@ impl Default for Settings {
             language: "ru".into(),
             theme: "dark".into(),
             adblock: true,
+            isolation: false,
             search: "ddg".into(),
             custom_filter_urls: vec![],
         }
@@ -109,6 +112,12 @@ impl Store {
 
     pub fn remove_bookmark(&mut self, id: u64) {
         self.bookmarks.retain(|b| b.id != id);
+        self.save_bookmarks();
+    }
+
+    pub fn clear_bookmarks(&mut self) {
+        self.bookmarks.clear();
+        self.next_bm = 1;
         self.save_bookmarks();
     }
 

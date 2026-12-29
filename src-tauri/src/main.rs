@@ -24,7 +24,7 @@ fn main() {
             tab_back, tab_forward, tab_reload,
             report_title, page_shortcut,
             bm_add, bm_remove, hist_clear, hist_search,
-            set_setting, filters_update
+            set_setting, filters_update, clear_data
         ])
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::Resized(_) = event {
@@ -38,6 +38,14 @@ fn main() {
                 .app_data_dir()
                 .expect("не удалось определить каталог данных приложения");
             let _ = std::fs::create_dir_all(&data_dir);
+            // изолированные контейнеры не живут между сессиями — убираем остатки
+            if let Ok(rd) = std::fs::read_dir(data_dir.join("profiles")) {
+                for e in rd.flatten() {
+                    if e.file_name().to_string_lossy().starts_with("iso-") {
+                        let _ = std::fs::remove_dir_all(e.path());
+                    }
+                }
+            }
             let store = store::Store::load(&data_dir);
             let blocker = Arc::new(adblock::Blocker::new(store.settings.adblock));
 
@@ -182,6 +190,9 @@ fn set_setting(app: tauri::AppHandle, key: String, value: serde_json::Value) {
             s.settings.adblock = on;
             state.blocker.set_enabled(on);
         }
+        "isolation" => {
+            s.settings.isolation = value.as_bool().unwrap_or(false);
+        }
         "custom_filter_urls" => {
             s.settings.custom_filter_urls = value
                 .as_array()
@@ -212,4 +223,47 @@ fn filters_update(app: tauri::AppHandle) {
             serde_json::json!({"ready": true, "rules": rules}),
         );
     });
+}
+
+/// Полная очистка данных: закрытие всех web-вкладок (выгрузка процессов WebView2
+/// из памяти), удаление контейнеров профилей с диска, очистка истории и закладок.
+#[tauri::command]
+fn clear_data(app: tauri::AppHandle, bookmarks: bool) {
+    let state = app.state::<AppState>();
+    let web_labels: Vec<String> = {
+        let t = state.tabs.lock().unwrap();
+        t.list
+            .iter()
+            .filter(|x| x.web)
+            .map(|x| x.label.clone())
+            .collect()
+    };
+    let start_label = {
+        let t = state.tabs.lock().unwrap();
+        t.list.iter().find(|x| !x.web).map(|x| x.label.clone())
+    };
+    for l in web_labels {
+        tabs::tab_close(&app, &l);
+    }
+    if let Some(sl) = start_label {
+        tabs::tab_activate(&app, &sl);
+    } else {
+        tabs::tab_start_new(&app);
+        tabs::emit_tabs(&app);
+    }
+    {
+        let mut s = state.store.lock().unwrap();
+        s.clear_history();
+        if bookmarks {
+            s.clear_bookmarks();
+        }
+    }
+    // процессы закрываются асинхронно — удаляем контейнеры с задержкой
+    let dd = app.path().app_data_dir().unwrap_or_default();
+    std::thread::spawn(move || {
+        std::thread::sleep(std::time::Duration::from_millis(1500));
+        let _ = std::fs::remove_dir_all(dd.join("profiles"));
+        let _ = std::fs::remove_dir_all(dd.join("webview-profile"));
+    });
+    let _ = app.emit("data-cleared", true);
 }

@@ -49,6 +49,14 @@ const I18N = {
     engineOff: "Блокировка рекламы выключена",
     back: "Назад", fwd: "Вперёд", reload: "Обновить",
     secOk: "Защищённое соединение", secWarn: "Незащищённое соединение",
+    settIsolation: "Изолирование вкладок",
+    settIsolationD: "Каждая новая вкладка — отдельный чистый контейнер: свои cookies, кэш и хранилище. Контейнер удаляется при закрытии вкладки. Применяется к новым вкладкам.",
+    settData: "Данные браузера",
+    clearSiteData: "Очистить данные сайтов",
+    clearAllData: "Очистить всё (история, закладки, данные сайтов)",
+    confirmClear: "Точно очистить?",
+    dataCleared: "Данные очищены, память выгружена",
+    isoHint: "Изолированная вкладка",
   },
   en: {
     tagline: "Fast browser with ad blocking",
@@ -91,6 +99,14 @@ const I18N = {
     engineOff: "Ad blocking disabled",
     back: "Back", fwd: "Forward", reload: "Reload",
     secOk: "Secure connection", secWarn: "Insecure connection",
+    settIsolation: "Tab isolation",
+    settIsolationD: "Each new tab runs in its own clean container: separate cookies, cache and storage. The container is deleted when the tab closes. Applies to new tabs.",
+    settData: "Browser data",
+    clearSiteData: "Clear site data",
+    clearAllData: "Clear everything (history, bookmarks, site data)",
+    confirmClear: "Really clear?",
+    dataCleared: "Data cleared, memory released",
+    isoHint: "Isolated tab",
   },
 };
 
@@ -145,8 +161,10 @@ function renderTabs() {
     d.className = "tab" + (tb.active ? " active" : "");
     d.title = tb.title || t("newTab");
     const letter = (tb.title || hostOf(tb.url) || "S").trim().charAt(0).toUpperCase();
+    const iso = tb.isolated ? `<span class="isobadge" title="${esc(t("isoHint"))}"><svg viewBox="0 0 24 24" width="11" height="11"><path d="M12 3l7 3v5c0 4.6-3 8.4-7 10-4-1.6-7-5.4-7-10V6l7-3z" fill="none" stroke="currentColor" stroke-width="2"/></svg></span>` : "";
     d.innerHTML = `
       <span class="fav${tb.loading ? " spin" : ""}">${tb.url && tb.web ? `<img src="${esc(faviconUrl(tb.url))}" onerror="this.remove()">` : ""}${!tb.web || !tb.url ? letter : ""}</span>
+      ${iso}
       <span class="ttl">${esc(tb.title || (tb.web ? hostOf(tb.url) : t("newTab")))}</span>
       <span class="close" title="${esc(t("closed"))}">
         <svg viewBox="0 0 24 24" width="12" height="12"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2"/></svg>
@@ -361,6 +379,38 @@ function renderSettings(b) {
     toast(on ? t("engineOn") : t("engineOff"));
     renderUrlbar();
   }));
+  mk(t("settIsolation"), t("settIsolationD"), sw(S.settings.isolation, async (on) => {
+    await setSetting("isolation", on);
+    toast(t("settIsolation") + (on ? " ✓" : " ✕"));
+  }));
+
+  const dsec = document.createElement("div");
+  dsec.className = "setrow";
+  dsec.style.flexDirection = "column";
+  dsec.style.alignItems = "stretch";
+  dsec.innerHTML = `<div class="sl"><b>${esc(t("settData"))}</b></div>`;
+  const mkClear = (label, all) => {
+    const b = document.createElement("button");
+    b.className = "pbtn";
+    b.style.cssText = "align-self:flex-start;color:var(--danger);border:1px solid var(--line);margin-top:8px";
+    b.textContent = label;
+    b.addEventListener("click", async () => {
+      if (b.dataset.confirm !== "1") {
+        b.dataset.confirm = "1";
+        b.textContent = t("confirmClear");
+        return;
+      }
+      b.disabled = true;
+      await inv("clear_data", { bookmarks: all });
+      b.dataset.confirm = "";
+      b.textContent = label;
+      b.disabled = false;
+    });
+    return b;
+  };
+  dsec.appendChild(mkClear(t("clearSiteData"), false));
+  dsec.appendChild(mkClear(t("clearAllData"), true));
+  b.appendChild(dsec);
 
   const fl = document.createElement("div");
   fl.className = "setrow";
@@ -532,6 +582,17 @@ listen("engine", (e) => {
   S.rules = e.payload.rules;
   renderStart();
   toast(t("filtersUpdated"));
+});
+listen("data-cleared", async () => {
+  const st = await inv("state_get");
+  S.bookmarks = st.bookmarks;
+  S.history = st.history;
+  S.blocked = st.blocked;
+  S.engineReady = st.engine_ready;
+  S.rules = st.rules;
+  renderUrlbar();
+  renderStart();
+  toast(t("dataCleared"));
 });
 listen("shortcut", (e) => handleShortcut(e.payload.key, e.payload.shift));
 

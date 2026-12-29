@@ -1,4 +1,5 @@
 use serde::Serialize;
+use std::path::PathBuf;
 use std::sync::{Arc, Mutex};
 use tauri::webview::NewWindowResponse;
 use tauri::{AppHandle, Emitter, Manager, WebviewBuilder, WebviewUrl};
@@ -12,6 +13,8 @@ pub struct Tab {
     pub url: String,
     pub title: String,
     pub web: bool,
+    pub isolated: bool,
+    pub profile: Option<PathBuf>,
     pub src: Arc<Mutex<String>>,
 }
 
@@ -38,6 +41,7 @@ pub struct TabInfo {
     pub url: String,
     pub title: String,
     pub web: bool,
+    pub isolated: bool,
     pub active: bool,
 }
 
@@ -74,6 +78,7 @@ pub fn emit_tabs(app: &AppHandle) {
             url: tb.url.clone(),
             title: tb.title.clone(),
             web: tb.web,
+            isolated: tb.isolated,
             active: tb.id == t.active,
         })
         .collect();
@@ -85,6 +90,23 @@ fn host_of(url: &str) -> String {
         .ok()
         .and_then(|u| u.host_str().map(String::from))
         .unwrap_or_default()
+}
+
+/// Каталог-контейнер профиля webview: изолированный (`iso-{id}`) или общий (`shared`).
+/// Для изолированного каталога возвращается путь — он удаляется при закрытии вкладки.
+fn profile_dir(app: &AppHandle, id: u64, iso: bool) -> Option<PathBuf> {
+    let dd = app.path().app_data_dir().ok()?;
+    let p = if iso {
+        dd.join("profiles").join(format!("iso-{}", id))
+    } else {
+        dd.join("profiles").join("shared")
+    };
+    let _ = std::fs::create_dir_all(&p);
+    if iso {
+        Some(p)
+    } else {
+        None
+    }
 }
 
 pub fn resolve_url_input(app: &AppHandle, input: &str) -> String {
@@ -144,6 +166,11 @@ pub fn tab_web_new(app: &AppHandle, url: &str) -> u64 {
         t.active = id;
         (id, format!("page-{}", id))
     };
+    let iso = {
+        let s = state.store.lock().unwrap();
+        s.settings.isolation
+    };
+    let pd = profile_dir(app, id, iso);
     let src = Arc::new(Mutex::new(host_of(url)));
     let tab = Tab {
         id,
@@ -151,10 +178,12 @@ pub fn tab_web_new(app: &AppHandle, url: &str) -> u64 {
         url: url.to_string(),
         title: String::new(),
         web: true,
+        isolated: iso,
+        profile: pd.clone(),
         src: src.clone(),
     };
     state.tabs.lock().unwrap().list.push(tab);
-    spawn_webview(app, &label, url, src);
+    spawn_webview(app, &label, url, src, pd);
     emit_tabs(app);
     id
 }
@@ -172,6 +201,8 @@ pub fn tab_start_new(app: &AppHandle) -> u64 {
         url: String::new(),
         title: String::new(),
         web: false,
+        isolated: false,
+        profile: None,
         src: Arc::new(Mutex::new(String::new())),
     });
     t.active = id;
@@ -181,6 +212,7 @@ pub fn tab_start_new(app: &AppHandle) -> u64 {
 pub fn tab_close(app: &AppHandle, label: &str) {
     let state = app.state::<crate::AppState>();
     let mut closed_web: Option<String> = None;
+    let mut closed_profile: Option<PathBuf> = None;
     let mut need_start = false;
     {
         let mut t = state.tabs.lock().unwrap();
@@ -196,6 +228,7 @@ pub fn tab_close(app: &AppHandle, label: &str) {
             }
             if tab.web {
                 closed_web = Some(tab.label.clone());
+                closed_profile = tab.profile.clone();
             }
         }
     }
@@ -203,6 +236,13 @@ pub fn tab_close(app: &AppHandle, label: &str) {
         if let Some(wv) = app.get_webview(&l) {
             let _ = wv.close();
         }
+    }
+    // изолированный контейнер удаляется с диска после закрытия webview
+    if let Some(p) = closed_profile {
+        std::thread::spawn(move || {
+            std::thread::sleep(std::time::Duration::from_millis(1200));
+            let _ = std::fs::remove_dir_all(p);
+        });
     }
     if need_start {
         tab_start_new(app);
@@ -250,6 +290,19 @@ pub fn tab_navigate(app: &AppHandle, label: &str, input: &str) {
     };
     match kind {
         Some((false, _)) => {
+            let tab_id = {
+                let t = state.tabs.lock().unwrap();
+                t.list
+                    .iter()
+                    .find(|x| x.label == label)
+                    .map(|x| x.id)
+                    .unwrap_or(0)
+            };
+            let iso = {
+                let s = state.store.lock().unwrap();
+                s.settings.isolation
+            };
+            let pd = profile_dir(app, tab_id, iso);
             let src = Arc::new(Mutex::new(host_of(&url)));
             {
                 let mut t = state.tabs.lock().unwrap();
@@ -258,9 +311,11 @@ pub fn tab_navigate(app: &AppHandle, label: &str, input: &str) {
                     tab.url = url.clone();
                     tab.src = src.clone();
                     tab.title = String::new();
+                    tab.isolated = iso;
+                    tab.profile = pd.clone();
                 }
             }
-            spawn_webview(app, label, &url, src);
+            spawn_webview(app, label, &url, src, pd);
         }
         Some((true, _)) => {
             {
@@ -340,7 +395,13 @@ fn set_page_bounds(
     let _ = wv.set_bounds(rect);
 }
 
-fn spawn_webview(app: &AppHandle, label: &str, url: &str, src: Arc<Mutex<String>>) {
+fn spawn_webview(
+    app: &AppHandle,
+    label: &str,
+    url: &str,
+    src: Arc<Mutex<String>>,
+    pd: Option<PathBuf>,
+) {
     let win = match app.get_window("main") {
         Some(w) => w,
         None => return,
@@ -413,13 +474,8 @@ fn spawn_webview(app: &AppHandle, label: &str, url: &str, src: Arc<Mutex<String>
         Ok(pu) => builder.proxy_url(pu),
         Err(_) => builder,
     };
-    let builder = if let Ok(dd) = app.path().app_data_dir() {
-        let prof = dd.join("webview-profile");
-        let _ = std::fs::create_dir_all(&prof);
-        builder.data_directory(prof)
-    } else {
-        builder
-    };
+    // контейнер профиля: изолированный или общий
+    let builder = if let Some(p) = pd { builder.data_directory(p) } else { builder };
 
     let sf = win.scale_factor().unwrap_or(1.0);
     let ph = win.inner_size().unwrap_or_default();
