@@ -1,0 +1,32 @@
+name: Release
+on:
+  push:
+    tags: ["v*"]
+jobs:
+  publish:
+    permissions:
+      contents: write
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: src-tauri
+      - uses: tauri-apps/tauri-action@v0
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        with:
+          tagName: ${{ github.ref_name }}
+          releaseName: "Sokol v__VERSION__"
+          releaseBody: "Установщик (NSIS) и portable-сборка браузера Sokol. Требуется Windows 10/11 (WebView2 ставится автоматически при необходимости)."
+          releaseDraft: false
+          prerelease: false
+      - name: Upload portable exe
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        shell: pwsh
+        run: |
+          if (Test-Path "src-tauri/target/release/sokol.exe") {
+            gh release upload "$env:GITHUB_REF_NAME" "src-tauri/target/release/sokol.exe" --clobber --repo "$env:GITHUB_REPOSITORY"
+          }
